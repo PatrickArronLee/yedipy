@@ -20,6 +20,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,15 +190,27 @@ class Schema:
     children: list[Child] = field(default_factory=list)
 
 
+def _limit(prop: dict[str, Any], key: str) -> int | None:
+    if key not in prop:
+        return None
+    value = prop[key]
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{key} must be a nonnegative integer")
+    return value
+
+
 class SpecGenerator:
     def __init__(self, release: str, path: Path) -> None:
         self.release = release
         self.path = path
         spec = json.loads(path.read_text(encoding="utf-8"))
         self.schemas: dict[str, dict[str, Any]] = spec["components"]["schemas"]
-        self.top_name = next(
+        messages = [
             name for name, schema in self.schemas.items() if "x-OpenFoo-message-id" in schema
-        )
+        ]
+        if len(messages) != 1:
+            raise ValueError(f"{path}: expected one transaction schema")
+        self.top_name = messages[0]
         top = self.schemas[self.top_name]
         self.transaction_set_id: str = top["x-OpenFoo-message-id"]
         self.implementation_version: str | None = top.get("x-OpenFoo-message-version")
@@ -233,6 +246,8 @@ class SpecGenerator:
         else:
             parts = [part for part in name.split("_") if part not in {self.variant, self.top_name}]
             candidate = pascal_case("_".join(parts))
+        if not candidate.isidentifier() or keyword.iskeyword(candidate):
+            raise ValueError(f"{self.path}: invalid generated class name {candidate!r}")
         unique = candidate
         counter = 2
         while unique in self._used_class_names:
@@ -288,7 +303,7 @@ class SpecGenerator:
             )
             if prop.get("type") == "array":
                 element.repeat = True
-                element.max_items = prop.get("maxItems")
+                element.max_items = _limit(prop, "maxItems")
                 items = prop.get("items", {})
                 if "$ref" in items:
                     prop = {**prop, "$ref": items["$ref"]}
@@ -301,7 +316,7 @@ class SpecGenerator:
                 element.codes_const = self.codes_const(self.ref_name(prop["allOf"][0]["$ref"]))
             else:
                 fmt = str(prop.get("format", "X12_AN")).removeprefix("X12_")
-                if fmt.startswith("N"):
+                if re.fullmatch(r"N[0-9]*", fmt):
                     element.data_type = "N"
                     element.implied_decimals = int(fmt[1:] or 0)
                 elif fmt in {"AN", "R", "DT", "TM", "ID"}:
@@ -309,8 +324,13 @@ class SpecGenerator:
                 else:
                     raise ValueError(f"{self.path}: unsupported format {fmt} on {alias}")
                 if element.data_type in {"AN", "DT", "TM", "ID"}:
-                    element.min_length = prop.get("minLength")
-                    element.max_length = prop.get("maxLength")
+                    element.min_length = _limit(prop, "minLength")
+                    element.max_length = _limit(prop, "maxLength")
+                    if (
+                        element.max_length is not None
+                        and (element.min_length or 0) > element.max_length
+                    ):
+                        raise ValueError(f"{self.path}: minLength exceeds maxLength on {alias}")
             parsed.append(element)
         counts: dict[str, int] = {}
         for element in parsed:
@@ -339,7 +359,7 @@ class SpecGenerator:
                     target=target,
                     required=alias in required,
                     repeat=repeat,
-                    max_items=prop.get("maxItems"),
+                    max_items=_limit(prop, "maxItems"),
                 )
             )
         return result
@@ -475,7 +495,7 @@ class SpecGenerator:
             args.append(f"alias={element.alias!r}")
             if element.required:
                 args.append("min_length=1")
-            if element.max_items:
+            if element.max_items is not None:
                 args.append(f"max_length={element.max_items}")
         else:
             annotation = scalar if element.required else f"{scalar} | None"
@@ -485,7 +505,7 @@ class SpecGenerator:
             if scalar == "str":
                 if element.min_length:
                     args.append(f"min_length={element.min_length}")
-                if element.max_length:
+                if element.max_length is not None:
                     args.append(f"max_length={element.max_length}")
         return f"    {element.name}: {annotation} = Field({', '.join(args)})"
 
@@ -499,7 +519,7 @@ class SpecGenerator:
             args.append(f"alias={child.alias!r}")
             if child.required:
                 args.append("min_length=1")
-            if child.max_items:
+            if child.max_items is not None:
                 args.append(f"max_length={child.max_items}")
         else:
             annotation = target if child.required else f"{target} | None"
@@ -532,16 +552,48 @@ def _describe(model: Schema, variant: str) -> str:
 RegistryRow = tuple[str, str, str, "str | None", str, str]
 
 
-def generate(spec_root: Path) -> list[RegistryRow]:
+def generate(spec_root: Path, *, format_output: bool = False) -> list[RegistryRow]:
+    # Keep staging on the same filesystem so each finished file can be replaced directly.
+    with TemporaryDirectory(dir=TRANSACTIONS.parent) as directory:
+        stage = Path(directory)
+        registry = _stage(spec_root, stage)
+        modules = [stage / row[1] / f"{row[4]}.py" for row in registry]
+        index = stage / "_registry.py"
+        if format_output:
+            subprocess.run(
+                [sys.executable, "-m", "ruff", "format", "--quiet", *modules, index], check=True
+            )
+        outputs = [*modules, *stage.glob("*/__init__.py"), index]
+        for source in outputs:
+            compile(source.read_bytes(), str(source.relative_to(stage)), "exec")
+        for source in outputs:
+            target = TRANSACTIONS / source.relative_to(stage)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source.replace(target)
+        for module in modules:
+            print(f"generated {module.relative_to(stage)}")
+        return registry
+
+
+def _stage(spec_root: Path, stage: Path) -> list[RegistryRow]:
     registry: list[RegistryRow] = []
     for release, package in RELEASES.items():
-        target_dir = TRANSACTIONS / package
-        target_dir.mkdir(parents=True, exist_ok=True)
+        paths = sorted((spec_root / release).glob("*-OpenFoo.json"))
+        if not paths:
+            raise ValueError(f"{spec_root / release}: expected *-OpenFoo.json files")
+        target_dir = stage / package
+        target_dir.mkdir()
         rows: list[RegistryRow] = []
-        for spec_path in sorted((spec_root / release).glob("*-OpenFoo.json")):
-            generator = SpecGenerator(release, spec_path)
-            text = generator.render(f"{release}/{spec_path.name}")
-            (target_dir / f"{generator.module_name}.py").write_text(text, encoding="utf-8")
+        for spec_path in paths:
+            try:
+                generator = SpecGenerator(release, spec_path)
+                text = generator.render(f"{release}/{spec_path.name}")
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                raise ValueError(f"{spec_path}: invalid specification: {exc}") from exc
+            module = target_dir / f"{generator.module_name}.py"
+            if module.exists():
+                raise ValueError(f"{spec_path}: duplicate module {module.name}")
+            module.write_text(text, encoding="utf-8")
             rows.append(
                 (
                     release,
@@ -552,24 +604,23 @@ def generate(spec_root: Path) -> list[RegistryRow]:
                     generator.top_name,
                 )
             )
-            print(f"generated {package}/{generator.module_name}.py")
         registry.extend(rows)
-        init = target_dir / "__init__.py"
-        if rows and (not init.exists() or "Generated X12" in init.read_text(encoding="utf-8")):
+        init = TRANSACTIONS / package / "__init__.py"
+        if not init.exists() or init.read_text(encoding="utf-8").startswith('"""Generated X12 '):
             listing = "\n".join(f"- ``{row[4]}.{row[5]}``" for row in rows)
             example = f"from yedipy.x12.transactions.{package}.{rows[0][4]} import {rows[0][5]}"
-            init.write_text(
+            (target_dir / init.name).write_text(
                 f'"""Generated X12 {release} transaction-set models.\n\n'
                 f"Import models from their modules, for example::\n\n    {example}\n\n"
                 f"Available models:\n\n{listing}\n"
                 '"""\n',
                 encoding="utf-8",
             )
-    _write_registry(registry)
+    _write_registry(registry, stage / "_registry.py")
     return registry
 
 
-def _write_registry(registry: list[RegistryRow]) -> None:
+def _write_registry(registry: list[RegistryRow], path: Path) -> None:
     lines = [
         '"""Generated registry of X12 transaction-set models. Do not edit by hand."""',
         "",
@@ -596,7 +647,7 @@ def _write_registry(registry: list[RegistryRow]) -> None:
             f'"yedipy.x12.transactions.{package}.{module}", {class_name!r}),'
         )
     lines.extend((")", ""))
-    (TRANSACTIONS / "_registry.py").write_text("\n".join(lines), encoding="utf-8")
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -604,11 +655,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("spec_root", type=Path, help="Directory containing OpenFoo release folders")
     parser.add_argument("--no-format", action="store_true", help="Skip ruff formatting")
     args = parser.parse_args(argv)
-    registry = generate(args.spec_root)
-    if not args.no_format:
-        targets = [str(TRANSACTIONS / row[1] / f"{row[4]}.py") for row in registry]
-        targets.append(str(TRANSACTIONS / "_registry.py"))
-        subprocess.run([sys.executable, "-m", "ruff", "format", "--quiet", *targets], check=True)
+    try:
+        generate(args.spec_root, format_output=not args.no_format)
+    except (ValueError, SyntaxError, OSError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
     return 0
 
 
