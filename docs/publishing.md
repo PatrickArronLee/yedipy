@@ -12,7 +12,27 @@ python -m twine check dist/*
 
 ```shell
 python -m twine upload --repository testpypi dist/*
-python -m pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple yedipy
+```
+
+Verify the upload in a fresh virtual environment so the editable install cannot satisfy the check. Replace `0.1.1` with the version you just uploaded.
+
+```shell
+python -m venv .venv-testpypi
+```
+
+Activate it with `source .venv-testpypi/bin/activate` on macOS or Linux, or `.\.venv-testpypi\Scripts\Activate.ps1` in PowerShell. Install dependencies from PyPI and download only the YediPy wheel from TestPyPI. Use an empty download directory and no extra indexes.
+
+```shell
+python -m pip install --index-url https://pypi.org/simple/ "pydantic>=2.11"
+python -m pip --isolated download --index-url https://test.pypi.org/simple/ --no-deps --no-cache-dir --only-binary=:all: --dest .venv-testpypi/wheels "yedipy==0.1.1"
+python -m pip hash dist/yedipy-0.1.1-py3-none-any.whl .venv-testpypi/wheels/yedipy-0.1.1-py3-none-any.whl
+```
+
+Only proceed if the two SHA-256 hashes match.
+
+```shell
+python -m pip install --no-index --no-deps .venv-testpypi/wheels/yedipy-0.1.1-py3-none-any.whl
+python -m pip check
 ```
 
 ## PyPI Trusted Publishing
