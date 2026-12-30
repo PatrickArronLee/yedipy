@@ -33,6 +33,10 @@ Parses one `RawTransaction` into a `Parse270Result`.
 
 The resulting `Transaction270` exposes `control_number`, `implementation_version`, `beginning`, and `information_sources`.
 
+## `parse_271(transaction, delimiters)`
+
+Parses one `005010X279A1` eligibility response and [checks its `HL` hierarchy](transactions.md#validate-a-271-hierarchy). Returns a `ParseTransactionResult[TS271]` with the same members as `parse_transaction` below.
+
 ## `parse_transaction(transaction, delimiters, *, implementation_version=None, release=None)`
 
 Parses one `RawTransaction` with the generated model selected from `ST01` and `ST03` (or `implementation_version`). Returns a `ParseTransactionResult`. Raises `LookupError` when no single model matches.
