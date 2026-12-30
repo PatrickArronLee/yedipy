@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .model import Diagnostic, RawSegment
+from .slicing import OUTER_ENVELOPE_SEGMENTS
 
 
 @dataclass(slots=True)
@@ -36,19 +37,23 @@ def validate_envelopes(segments: tuple[RawSegment, ...]) -> tuple[Diagnostic, ..
     transaction: _TransactionContext | None = None
 
     for segment_index, segment in enumerate(segments):
+        if transaction is not None and segment.identifier in OUTER_ENVELOPE_SEGMENTS:
+            diagnostics.append(
+                _diagnostic("x12.se.missing", transaction.segment, transaction.segment_index)
+            )
+            transaction = None
+
         if segment.identifier == "ISA":
             if interchange is not None:
                 diagnostics.append(_diagnostic("x12.isa.unclosed", segment, segment_index))
             interchange = _InterchangeContext(segment, segment_index)
             group = None
-            transaction = None
         elif segment.identifier == "GS":
             if interchange is None:
                 diagnostics.append(_diagnostic("x12.gs.outside_interchange", segment, segment_index))
             if group is not None:
                 diagnostics.append(_diagnostic("x12.gs.unclosed", segment, segment_index))
             group = _GroupContext(segment, segment_index)
-            transaction = None
         elif segment.identifier == "ST":
             if group is None:
                 diagnostics.append(_diagnostic("x12.st.outside_group", segment, segment_index))
@@ -67,9 +72,6 @@ def validate_envelopes(segments: tuple[RawSegment, ...]) -> tuple[Diagnostic, ..
             if group is None:
                 diagnostics.append(_diagnostic("x12.ge.unmatched", segment, segment_index))
                 continue
-            if transaction is not None:
-                diagnostics.append(_diagnostic("x12.se.missing", transaction.segment, transaction.segment_index))
-                transaction = None
             _validate_group_close(diagnostics, group, segment, segment_index)
             if interchange is not None:
                 interchange.group_count += 1
@@ -200,7 +202,7 @@ def _validate_control_number(
 ) -> None:
     opening_value = _element(opening, opening_element)
     closing_value = _element(closing, closing_element)
-    if opening_value is None or closing_value is None:
+    if not opening_value or not closing_value:
         diagnostics.append(
             _diagnostic(f"{code_prefix}.control_number_missing", closing, closing_index, closing_element)
         )

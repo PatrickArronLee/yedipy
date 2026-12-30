@@ -84,15 +84,22 @@ def _read_isa_delimiters(source: bytes) -> tuple[X12Delimiters | None, tuple[Dia
             ),
         )
 
-    return (
-        X12Delimiters(
+    try:
+        delimiters = X12Delimiters(
             element=element_separator.decode("ascii"),
             repetition=fields[11].decode("ascii"),
             component=fields[16].decode("ascii"),
             segment=header[-1:].decode("ascii"),
-        ),
-        (),
-    )
+        )
+    except UnicodeDecodeError:
+        return None, (
+            Diagnostic(
+                code="x12.isa.non_ascii",
+                message="X12 ISA delimiters must use ASCII characters.",
+                offset=0,
+            ),
+        )
+    return delimiters, ()
 
 
 def _read_segments(
