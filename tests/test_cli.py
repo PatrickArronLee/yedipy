@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from yedipy.cli import main
 
 
@@ -44,6 +46,20 @@ def _source() -> bytes:
             b"IEA*1*000000001~",
         )
     )
+
+
+@pytest.mark.parametrize("delimiter", [b"*", b"^", b":", b"~"])
+def test_inspect_reports_non_ascii_isa_delimiters(delimiter, tmp_path, capsys) -> None:
+    input_path = tmp_path / "request.edi"
+    input_path.write_bytes(_source().replace(delimiter, b"\xff"))
+
+    assert main(("x12", "inspect", str(input_path))) == 2
+
+    output = capsys.readouterr().out
+    assert "SENDERID" not in output
+    data = json.loads(output)
+    assert data["valid"] is False
+    assert data["diagnostics"][0]["code"] == "x12.isa.non_ascii"
 
 
 def test_validate_270_returns_safe_json(tmp_path, capsys) -> None:

@@ -1,3 +1,5 @@
+import pytest
+
 from yedipy.x12 import parse_x12
 
 
@@ -104,6 +106,53 @@ def test_reports_invalid_transaction_trailer_without_exposing_values() -> None:
         "x12.se.control_number_mismatch",
     ]
     assert all("wrong-control" not in diagnostic.message for diagnostic in result.errors)
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("", ""), ("0001", ""), ("", "0001")])
+def test_reports_empty_envelope_control_numbers(opening: str, closing: str) -> None:
+    source = _isa() + (
+        f"GS*HS*SENDER*RECEIVER*20240101*1200*{opening}*X*005010X279A1~"
+        f"ST*270*{opening}*005010X279A1~SE*2*{closing}~"
+        f"GE*1*{closing}~IEA*1*000000001~"
+    ).encode("ascii")
+
+    result = parse_x12(source)
+
+    assert [diagnostic.code for diagnostic in result.errors] == [
+        "x12.se.control_number_missing",
+        "x12.ge.control_number_missing",
+    ]
+
+
+def test_missing_se_does_not_extend_transaction_into_next_group() -> None:
+    source = _isa() + (
+        b"GS*HS*SENDER*RECEIVER*20240101*1200*1*X*005010X279A1~"
+        b"ST*270*0001*005010X279A1~BHT*0022*13*FIRST*20240101*1200~GE*1*1~"
+        b"GS*HS*SENDER*RECEIVER*20240101*1200*2*X*005010X279A1~"
+        b"ST*270*0002*005010X279A1~SE*2*0002~GE*1*2~IEA*2*000000001~"
+    )
+
+    result = parse_x12(source)
+
+    assert result.interchange is not None
+    first, second = result.interchange.transactions
+    assert not first.complete
+    assert first.segments == result.interchange.segments[2:4]
+    assert second.complete
+    assert second.segments == result.interchange.segments[6:8]
+    assert [error.segment_index for error in result.errors if error.code == "x12.se.missing"] == [2]
+
+
+@pytest.mark.parametrize("boundary", [b"GS*HS~", b"IEA*0*000000001~", _isa()])
+def test_reports_missing_se_even_when_ge_is_also_missing(boundary: bytes) -> None:
+    source = _isa() + b"GS*HS*SENDER*RECEIVER*20240101*1200*1*X*005010X279A1~ST*270*0001~" + boundary
+
+    result = parse_x12(source)
+
+    assert result.interchange is not None
+    (transaction,) = result.interchange.transactions
+    assert transaction.end_index == transaction.start_index == 2
+    assert [error.segment_index for error in result.errors if error.code == "x12.se.missing"] == [2]
 
 
 def test_slices_multiple_transactions_in_source_order() -> None:

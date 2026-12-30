@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from .model import RawSegment, RawTransaction
 
+OUTER_ENVELOPE_SEGMENTS = frozenset({"ISA", "GS", "GE", "IEA"})
+
 
 def slice_transactions(segments: tuple[RawSegment, ...]) -> tuple[RawTransaction, ...]:
     """Return every ST/SE slice while preserving source order and recovery state."""
@@ -12,10 +14,10 @@ def slice_transactions(segments: tuple[RawSegment, ...]) -> tuple[RawTransaction
     start_index: int | None = None
 
     for index, segment in enumerate(segments):
-        if segment.identifier == "ST":
+        if segment.identifier == "ST" or segment.identifier in OUTER_ENVELOPE_SEGMENTS:
             if start_index is not None:
                 transactions.append(_make_transaction(segments, start_index, index - 1, False))
-            start_index = index
+            start_index = index if segment.identifier == "ST" else None
         elif segment.identifier == "SE" and start_index is not None:
             transactions.append(_make_transaction(segments, start_index, index, True))
             start_index = None
