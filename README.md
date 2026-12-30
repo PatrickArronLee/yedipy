@@ -80,7 +80,7 @@ For `004010`, supply the implementation version from `GS08` using the `implement
 
 ## Validation Scope
 
-YediPy 0.1 provides structural validation, not complete implementation-guide compliance. Situational rules, external code lists, and cross-segment requirements are not comprehensively enforced. Additional HL parent/child checks are available for `005010X279A1` 270 requests.
+YediPy 0.1 provides structural validation, not complete implementation-guide compliance. Situational rules, external code lists, and cross-segment requirements are not comprehensively enforced. For `005010X279A1`, use `v5010.parse_270` for requests or [`v5010.parse_271`](https://patrickarronlee.github.io/yedipy/transactions/#validate-a-271-hierarchy) for responses to check `HL` parent relationships.
 
 HL7 v2 and FHIR interoperability are on the roadmap; they are not implemented in this release.
 

@@ -46,6 +46,23 @@ payment = result.transaction
 
 Use `load_transaction_model(transaction_set_id, implementation_version=..., release=...)` to look up a model class without parsing, and `TRANSACTION_SETS` to list every generated model.
 
+## Validate a 271 Hierarchy
+
+For a `005010X279A1` eligibility response, use `parse_271` to check the `HL` hierarchy after successful structural parsing. Both `parse_transaction` and `TS271.parse` perform structural parsing only.
+
+```python
+from yedipy.x12.transactions.v5010 import parse_271
+
+result = parse_271(raw, delimiters)
+if result.errors:
+    raise SystemExit([diagnostic.code for diagnostic in result.errors])
+response = result.transaction
+```
+
+Each `HL01` must be unique within the transaction, and `HL03` must match the loop's level. A root has no parent, so its `HL02` must be empty. Each child's `HL02` must identify an existing parent at the expected level and match the parent in the parsed loop structure. `parse_271` does not check whether `HL04` agrees with the presence of children.
+
+Hierarchy errors report positions without exposing source values. On error, `result.transaction` is `None`.
+
 ## Naming
 
 Attributes use Pythonic snake_case names. The original OpenFoo property names remain available as Pydantic aliases:
@@ -92,6 +109,6 @@ The specification directory must contain `004010`, `005010`, and `005010-pre-err
 
 ## Current Limits
 
-- Placement is structural. It does not enforce situational rules, cross-segment syntax notes, or `HL` parent consistency. The hand-written `v5010.parse_270` still validates `HL` parent consistency for 270.
-- Code values are used for placement but are not otherwise validated.
+- Placement is structural. It does not enforce situational rules, cross-segment syntax notes, or `HL` parent consistency. For `005010X279A1`, use `v5010.parse_270` or `v5010.parse_271` to check parent relationships.
+- The generated parser uses code values for placement but does not otherwise validate them.
 - Models cannot yet be serialized back to X12.
