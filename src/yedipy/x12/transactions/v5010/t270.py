@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict
 
+from ..._identifiers import display_segment_id
 from ...model import Diagnostic, RawSegment, RawTransaction, X12Delimiters
 
 _IMPLEMENTATION_VERSION = "005010X279A1"
@@ -415,7 +416,7 @@ def _diagnostic(
         code=code,
         message=_message(code),
         offset=segment.start,
-        segment_id=segment.identifier,
+        segment_id=display_segment_id(segment.identifier),
         segment_index=segment_index,
         element_index=element_index,
     )

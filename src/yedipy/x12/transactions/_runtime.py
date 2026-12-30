@@ -13,6 +13,7 @@ from typing import Any, ClassVar, Generic, Literal, Self, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .._identifiers import display_segment_id
 from ..model import Diagnostic, RawSegment, RawTransaction, X12Delimiters
 
 DataType = Literal["AN", "ID", "R", "N", "DT", "TM"]
@@ -181,9 +182,10 @@ def parse_transaction_set(
         located = _Located(segment, transaction.start_index + offset)
         if not _place(stack, located, context):
             unmatched.append(segment)
+            identifier = display_segment_id(segment.identifier) or "<invalid>"
             context.diagnostic(
                 "segment.unexpected",
-                f"Segment {segment.identifier} does not fit the {model.__name__} layout.",
+                f"Segment {identifier} does not fit the {model.__name__} layout.",
                 located,
                 severity="warning",
             )
@@ -215,7 +217,7 @@ class _Context:
                 code=f"{self.prefix}.{code}",
                 message=message,
                 offset=segment.start if segment else 0,
-                segment_id=segment.identifier if segment else None,
+                segment_id=display_segment_id(segment.identifier) if segment else None,
                 segment_index=transaction.start_index,
             )
         )
@@ -235,7 +237,7 @@ class _Context:
                 message=message,
                 offset=located.segment.start if located else 0,
                 severity=severity,
-                segment_id=located.segment.identifier if located else None,
+                segment_id=display_segment_id(located.segment.identifier) if located else None,
                 segment_index=located.index if located else None,
                 element_index=element_index,
             )
@@ -250,9 +252,10 @@ def _place(stack: list[_Frame], located: _Located, context: _Context) -> bool:
                 continue
             del stack[depth + 1 :]
             if not strict:
+                identifier = display_segment_id(located.segment.identifier) or "<invalid>"
                 context.diagnostic(
                     "segment.code_unrecognized",
-                    f"Segment {located.segment.identifier} contains a code outside the "
+                    f"Segment {identifier} contains a code outside the "
                     "implementation convention; it was placed by segment identifier.",
                     located,
                     severity="warning",
@@ -383,7 +386,7 @@ def _build_segment(
         if element.value and element.position not in known_positions:
             context.diagnostic(
                 "element.unexpected",
-                f"{segment.identifier}{element.position:02d} is not used by this segment layout.",
+                f"{model.x12_id}{element.position:02d} is not used by this segment layout.",
                 located,
                 severity="warning",
                 element_index=element.position,
@@ -439,14 +442,10 @@ def _validate(
     except ValidationError as error:
         for detail in error.errors(include_input=False, include_url=False):
             location = ".".join(str(part) for part in detail["loc"])
-            context.diagnostics.append(
-                Diagnostic(
-                    code=f"{context.prefix}.model.{detail['type']}",
-                    message=f"{model.__name__}.{location} failed {detail['type']} validation.",
-                    offset=located.segment.start if located else 0,
-                    segment_id=located.segment.identifier if located else None,
-                    segment_index=located.index if located else None,
-                )
+            context.diagnostic(
+                f"model.{detail['type']}",
+                f"{model.__name__}.{location} failed {detail['type']} validation.",
+                located,
             )
         return model.model_construct(**data)
 

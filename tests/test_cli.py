@@ -67,3 +67,20 @@ def test_inspect_does_not_emit_segment_values(tmp_path, capsys) -> None:
     assert exit_code == 0
     assert "MEMBER01" not in output
     assert json.loads(output)["transactions"][0]["identifier"] == "270"
+
+
+def test_inspect_redacts_malformed_identifiers(tmp_path, capsys) -> None:
+    source = _source().replace(b"BHT*0022", b"BHT0022").replace(b"ST*270", b"ST*2700001")
+    input_path = tmp_path / "request.edi"
+    input_path.write_bytes(source)
+
+    assert main(("x12", "inspect", str(input_path))) == 0
+
+    output = capsys.readouterr().out
+    assert "BHT0022" not in output
+    assert "2700001" not in output
+    data = json.loads(output)
+    assert data["segments"][3]["identifier"] is None
+    assert data["segments"][3]["start"] == source.index(b"BHT0022")
+    assert data["segments"][5]["identifier"] == "NM1"
+    assert data["transactions"][0]["identifier"] is None
