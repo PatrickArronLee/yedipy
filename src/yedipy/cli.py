@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .x12 import Diagnostic, X12ParseResult, parse_x12
+from .x12._identifiers import display_segment_id, display_transaction_id
 from .x12.transactions.v5010 import parse_270
 
 
@@ -64,7 +65,7 @@ def _inspect(parsed: X12ParseResult) -> int:
         output["segments"] = [
             {
                 "index": index,
-                "identifier": segment.identifier,
+                "identifier": display_segment_id(segment.identifier),
                 "element_count": len(segment.elements),
                 "start": segment.start,
                 "end": segment.end,
@@ -73,7 +74,7 @@ def _inspect(parsed: X12ParseResult) -> int:
         ]
         output["transactions"] = [
             {
-                "identifier": transaction.identifier,
+                "identifier": display_transaction_id(transaction.identifier),
                 "complete": transaction.complete,
                 "start_index": transaction.start_index,
                 "end_index": transaction.end_index,

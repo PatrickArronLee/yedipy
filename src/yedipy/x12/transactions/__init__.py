@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 
+from .._identifiers import display_transaction_id
 from ..model import RawTransaction, X12Delimiters
 from ._registry import TRANSACTION_SETS, TransactionSetEntry
 from ._runtime import (
@@ -74,8 +75,9 @@ def find_transaction_set(
         ]
     if len(candidates) != 1:
         found = "no" if not candidates else "multiple"
+        identifier = display_transaction_id(transaction_set_id) or "<invalid>"
         raise LookupError(
-            f"Found {found} models for transaction set {transaction_set_id}; "
+            f"Found {found} models for transaction set {identifier}; "
             "pass implementation_version and/or release."
         )
     return candidates[0]
