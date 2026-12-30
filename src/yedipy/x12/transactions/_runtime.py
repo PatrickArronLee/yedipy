@@ -8,7 +8,7 @@ segment slot that the metadata describes, then validates the result with Pydanti
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, ClassVar, Generic, Literal, Self, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -418,10 +418,11 @@ def _convert(spec: ElementSpec, value: str, context: _Context, located: _Located
 
 def _scalar(spec: ElementSpec, value: str) -> Any:
     if spec.data_type == "N" and spec.implied_decimals:
-        try:
-            return Decimal(value).scaleb(-spec.implied_decimals)
-        except InvalidOperation:
-            return value
+        if not value.isascii() or not value.removeprefix("-").isdecimal():
+            # Pydantic accepts explicit decimals, so force its normal decimal_parsing error.
+            return ""
+        # Construct the scaled value without rounding to the active decimal context.
+        return Decimal(f"{value}e{-spec.implied_decimals}")
     return value
 
 
